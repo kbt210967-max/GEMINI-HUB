@@ -1,0 +1,629 @@
+--[[
+    GEMINI HUB | Macro-PvP - Blox Fruits (Complete Clean Build)
+    - UI + Skill Block Builder + Combo Runner
+    - Lưu file này lên GitHub (VD: gemini_hub.lua) để gọi qua loadstring
+]]
+
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local VirtualInputManager = game:GetService("VirtualInputManager")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+if playerGui:FindFirstChild("GeminiHubUI") then
+	playerGui.GeminiHubUI:Destroy()
+end
+
+local Theme = {
+	Bg        = Color3.fromRGB(16, 17, 22),
+	Sidebar   = Color3.fromRGB(20, 21, 28),
+	Card      = Color3.fromRGB(26, 28, 36),
+	CardHover = Color3.fromRGB(34, 37, 48),
+	Border    = Color3.fromRGB(48, 52, 66),
+	Accent    = Color3.fromRGB(46, 134, 255),
+	AccentDim = Color3.fromRGB(28, 72, 138),
+	Text      = Color3.fromRGB(240, 242, 248),
+	SubText   = Color3.fromRGB(150, 156, 172),
+	Danger    = Color3.fromRGB(220, 70, 70),
+	Success   = Color3.fromRGB(52, 199, 89),
+}
+
+local function makeCorner(parent, radius)
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, radius or 8)
+	c.Parent = parent
+	return c
+end
+
+local function makeStroke(parent, color, thickness)
+	local s = Instance.new("UIStroke")
+	s.Color = color or Theme.Border
+	s.Thickness = thickness or 1
+	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	s.Parent = parent
+	return s
+end
+
+-- Cấu hình mặc định khớp hotbar & combo Mochi / Gravity Cane / Godhuman / Kabucha
+local ComboState = {
+	Keybind = Enum.KeyCode.LeftAlt,
+	ListeningKey = false,
+	SkillDelay = 0.08,
+	SwitchDelay = 0.14,
+	Running = false,
+	CancelToken = 0,
+	Slots = {
+		Melee = Enum.KeyCode.One,
+		Fruit = Enum.KeyCode.Two,
+		Sword = Enum.KeyCode.Three,
+		Gun   = Enum.KeyCode.Four,
+	},
+	Blocks = {
+		{ Enabled = true, Mode = "CHẠM", Weapon = "Sword", Skill = "Z", Delay = 0.45, Hold = 0,    Soru = false, V3 = true,  M1 = false },
+		{ Enabled = true, Mode = "CHẠM", Weapon = "Fruit", Skill = "X", Delay = 0.50, Hold = 0,    Soru = false, V3 = false, M1 = false },
+		{ Enabled = true, Mode = "CHẠM", Weapon = "Sword", Skill = "X", Delay = 0.45, Hold = 0,    Soru = true,  V3 = false, M1 = false },
+		{ Enabled = true, Mode = "GIỮ",  Weapon = "Fruit", Skill = "V", Delay = 0.25, Hold = 0.80, Soru = false, V3 = false, M1 = false },
+		{ Enabled = true, Mode = "CHẠM", Weapon = "Fruit", Skill = "C", Delay = 0.35, Hold = 0,    Soru = false, V3 = false, M1 = false },
+		{ Enabled = true, Mode = "CHẠM", Weapon = "Melee", Skill = "Z", Delay = 0.25, Hold = 0,    Soru = false, V3 = false, M1 = false },
+		{ Enabled = true, Mode = "CHẠM", Weapon = "Gun",   Skill = "X", Delay = 0.20, Hold = 0,    Soru = false, V3 = false, M1 = false },
+		{ Enabled = true, Mode = "CHẠM", Weapon = "Melee", Skill = "X", Delay = 0.25, Hold = 0,    Soru = false, V3 = false, M1 = false },
+		{ Enabled = true, Mode = "CHẠM", Weapon = "Melee", Skill = "C", Delay = 0.15, Hold = 0.15, Soru = false, V3 = false, M1 = false },
+	}
+}
+
+-- UI References
+local statusLabel, targetLabel, keyBadge, comboBoxInput
+
+local function formatComboString()
+	local parts = {}
+	for _, blk in ipairs(ComboState.Blocks) do
+		if blk.Enabled then
+			table.insert(parts, string.format("%s:%s", blk.Weapon, blk.Skill))
+		end
+	end
+	return table.concat(parts, ", ")
+end
+
+local function setStatus(mainText, subText)
+	if statusLabel then
+		statusLabel.Text = string.format("<b>%s</b>\n<font color='#969CAC'>%s</font>", mainText, subText)
+	end
+end
+
+local function sendKey(keyCode, holdTime)
+	if not keyCode then return end
+	pcall(function()
+		VirtualInputManager:SendKeyEvent(true, keyCode, false, game)
+	end)
+	if holdTime and holdTime > 0 then
+		task.wait(holdTime)
+	else
+		task.wait(0.05)
+	end
+	pcall(function()
+		VirtualInputManager:SendKeyEvent(false, keyCode, false, game)
+	end)
+end
+
+local function triggerM1()
+	local cam = workspace.CurrentCamera
+	local pos = cam and Vector2.new(cam.ViewportSize.X * 0.5, cam.ViewportSize.Y * 0.5) or Vector2.new(500, 300)
+	pcall(function()
+		VirtualInputManager:SendMouseButtonEvent(pos.X, pos.Y, 0, true, game, 0)
+		task.wait(0.05)
+		VirtualInputManager:SendMouseButtonEvent(pos.X, pos.Y, 0, false, game, 0)
+	end)
+end
+
+local function stopCombo()
+	ComboState.CancelToken += 1
+	ComboState.Running = false
+	setStatus("TRẠNG THÁI: ĐÃ HỦY | MACRO (" .. ComboState.Keybind.Name .. ")", "Sẵn sàng chạy lại chuỗi combo.")
+end
+
+local function runCombo()
+	if ComboState.Running then
+		stopCombo()
+		return
+	end
+
+	ComboState.Running = true
+	ComboState.CancelToken += 1
+	local token = ComboState.CancelToken
+
+	setStatus("TRẠNG THÁI: ĐANG XẢ COMBO", "Bấm lại phím/nút để hủy ngay.")
+
+	task.spawn(function()
+		local lastWeapon = nil
+		for i, blk in ipairs(ComboState.Blocks) do
+			if token ~= ComboState.CancelToken then break end
+			if blk.Enabled then
+				if blk.Soru then
+					sendKey(Enum.KeyCode.R, 0.04)
+					task.wait(0.06)
+				end
+				if blk.V3 then
+					sendKey(Enum.KeyCode.T, 0.04)
+					task.wait(0.06)
+				end
+
+				local slotKey = ComboState.Slots[blk.Weapon]
+				if slotKey and blk.Weapon ~= lastWeapon then
+					sendKey(slotKey, 0.04)
+					lastWeapon = blk.Weapon
+					task.wait(ComboState.SwitchDelay)
+				end
+
+				if blk.M1 then
+					triggerM1()
+				else
+					local skillKey = Enum.KeyCode[blk.Skill]
+					if skillKey then
+						sendKey(skillKey, blk.Hold)
+					end
+				end
+
+				setStatus(
+					string.format("TRẠNG THÁI: BƯỚC %d/%d (%s:%s)", i, #ComboState.Blocks, blk.Weapon, blk.Skill),
+					"Đang chờ nhịp kế tiếp..."
+				)
+				task.wait(math.max(0.01, (blk.Delay or 0.1) + ComboState.SkillDelay))
+			end
+		end
+
+		if token == ComboState.CancelToken then
+			ComboState.Running = false
+			setStatus("TRẠNG THÁI: SẴN SÀNG | MACRO (" .. ComboState.Keybind.Name .. ")", "Hoàn tất chuỗi combo.")
+		end
+	end)
+end
+
+-- ScreenGui
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "GeminiHubUI"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+ScreenGui.Parent = playerGui
+
+local MainFrame = Instance.new("Frame")
+MainFrame.Size = UDim2.new(0, 760, 0, 470)
+MainFrame.Position = UDim2.new(0.5, -380, 0.5, -235)
+MainFrame.BackgroundColor3 = Theme.Bg
+MainFrame.BorderSizePixel = 0
+MainFrame.Active = true
+MainFrame.Draggable = true
+MainFrame.Parent = ScreenGui
+makeCorner(MainFrame, 12)
+makeStroke(MainFrame, Theme.Border, 1.2)
+
+-- Nút nổi bật/tắt menu
+local ToggleBtn = Instance.new("TextButton")
+ToggleBtn.Size = UDim2.new(0, 114, 0, 36)
+ToggleBtn.Position = UDim2.new(0, 16, 0.45, 0)
+ToggleBtn.BackgroundColor3 = Theme.Card
+ToggleBtn.Text = "GEMINI HUB"
+ToggleBtn.TextColor3 = Theme.Text
+ToggleBtn.Font = Enum.Font.GothamBold
+ToggleBtn.TextSize = 12
+ToggleBtn.Active = true
+ToggleBtn.Draggable = true
+ToggleBtn.Parent = ScreenGui
+makeCorner(ToggleBtn, 8)
+makeStroke(ToggleBtn, Theme.Accent, 1.2)
+ToggleBtn.MouseButton1Click:Connect(function()
+	MainFrame.Visible = not MainFrame.Visible
+end)
+
+-- Nút xả combo nhanh trên màn hình (tiện cho mobile)
+local FireBtn = Instance.new("TextButton")
+FireBtn.Size = UDim2.new(0, 114, 0, 36)
+FireBtn.Position = UDim2.new(0, 16, 0.53, 0)
+FireBtn.BackgroundColor3 = Theme.AccentDim
+FireBtn.Text = "XẢ COMBO"
+FireBtn.TextColor3 = Theme.Text
+FireBtn.Font = Enum.Font.GothamBold
+FireBtn.TextSize = 12
+FireBtn.Active = true
+FireBtn.Draggable = true
+FireBtn.Parent = ScreenGui
+makeCorner(FireBtn, 8)
+makeStroke(FireBtn, Theme.Accent, 1.2)
+FireBtn.MouseButton1Click:Connect(runCombo)
+
+-- TopBar
+local TopBar = Instance.new("Frame")
+TopBar.Size = UDim2.new(1, 0, 0, 44)
+TopBar.BackgroundColor3 = Theme.Sidebar
+TopBar.BorderSizePixel = 0
+TopBar.Parent = MainFrame
+makeCorner(TopBar, 12)
+
+local TopCover = Instance.new("Frame")
+TopCover.Size = UDim2.new(1, 0, 0, 12)
+TopCover.Position = UDim2.new(0, 0, 1, -12)
+TopCover.BackgroundColor3 = Theme.Sidebar
+TopCover.BorderSizePixel = 0
+TopCover.Parent = TopBar
+
+local TitleLabel = Instance.new("TextLabel")
+TitleLabel.Size = UDim2.new(0, 540, 1, 0)
+TitleLabel.Position = UDim2.new(0, 16, 0, 0)
+TitleLabel.BackgroundTransparency = 1
+TitleLabel.RichText = true
+TitleLabel.Text = '<b>GEMINI HUB</b>   <font color="#969CAC">Macro-PvP - Blox Fruits</font>'
+TitleLabel.TextColor3 = Theme.Text
+TitleLabel.Font = Enum.Font.Gotham
+TitleLabel.TextSize = 14
+TitleLabel.TextXAlignment = Enum.TextXAlignment.Left
+TitleLabel.Parent = TopBar
+
+local CloseBtn = Instance.new("TextButton")
+CloseBtn.Size = UDim2.new(0, 32, 0, 32)
+CloseBtn.Position = UDim2.new(1, -40, 0.5, -16)
+CloseBtn.BackgroundTransparency = 1
+CloseBtn.Text = "×"
+CloseBtn.TextColor3 = Theme.SubText
+CloseBtn.Font = Enum.Font.GothamBold
+CloseBtn.TextSize = 20
+CloseBtn.Parent = TopBar
+CloseBtn.MouseButton1Click:Connect(function()
+	MainFrame.Visible = false
+end)
+
+local DividerTop = Instance.new("Frame")
+DividerTop.Size = UDim2.new(1, 0, 0, 1)
+DividerTop.Position = UDim2.new(0, 0, 0, 44)
+DividerTop.BackgroundColor3 = Theme.Border
+DividerTop.BorderSizePixel = 0
+DividerTop.Parent = MainFrame
+
+-- Sidebar
+local Sidebar = Instance.new("Frame")
+Sidebar.Size = UDim2.new(0, 175, 1, -45)
+Sidebar.Position = UDim2.new(0, 0, 0, 45)
+Sidebar.BackgroundColor3 = Theme.Sidebar
+Sidebar.BorderSizePixel = 0
+Sidebar.Parent = MainFrame
+
+local SideList = Instance.new("UIListLayout")
+SideList.Padding = UDim.new(0, 4)
+SideList.SortOrder = Enum.SortOrder.LayoutOrder
+SideList.Parent = Sidebar
+
+local SidePad = Instance.new("UIPadding")
+SidePad.PaddingTop = UDim.new(0, 10)
+SidePad.PaddingLeft = UDim.new(0, 8)
+SidePad.PaddingRight = UDim.new(0, 8)
+SidePad.Parent = Sidebar
+
+local DividerSide = Instance.new("Frame")
+DividerSide.Size = UDim2.new(0, 1, 1, -45)
+DividerSide.Position = UDim2.new(0, 175, 0, 45)
+DividerSide.BackgroundColor3 = Theme.Border
+DividerSide.BorderSizePixel = 0
+DividerSide.Parent = MainFrame
+
+local ContentArea = Instance.new("Frame")
+ContentArea.Size = UDim2.new(1, -176, 1, -45)
+ContentArea.Position = UDim2.new(0, 176, 0, 45)
+ContentArea.BackgroundTransparency = 1
+ContentArea.Parent = MainFrame
+
+local Tabs, TabButtons = {}, {}
+
+local function createTabPage(name)
+	local page = Instance.new("ScrollingFrame")
+	page.Name = name
+	page.Size = UDim2.new(1, 0, 1, 0)
+	page.BackgroundTransparency = 1
+	page.BorderSizePixel = 0
+	page.ScrollBarThickness = 4
+	page.ScrollBarImageColor3 = Theme.Border
+	page.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	page.CanvasSize = UDim2.new(0, 0, 0, 0)
+	page.Visible = false
+	page.Parent = ContentArea
+
+	local layout = Instance.new("UIListLayout")
+	layout.Padding = UDim.new(0, 8)
+	layout.SortOrder = Enum.SortOrder.LayoutOrder
+	layout.Parent = page
+
+	local pad = Instance.new("UIPadding")
+	pad.PaddingTop = UDim.new(0, 14)
+	pad.PaddingBottom = UDim.new(0, 16)
+	pad.PaddingLeft = UDim.new(0, 18)
+	pad.PaddingRight = UDim.new(0, 18)
+	pad.Parent = page
+
+	local title = Instance.new("TextLabel")
+	title.Size = UDim2.new(1, 0, 0, 30)
+	title.BackgroundTransparency = 1
+	title.Text = name
+	title.TextColor3 = Theme.Text
+	title.Font = Enum.Font.GothamBold
+	title.TextSize = 20
+	title.TextXAlignment = Enum.TextXAlignment.Left
+	title.LayoutOrder = 0
+	title.Parent = page
+
+	Tabs[name] = page
+	return page
+end
+
+local function createCard(parent, height, order)
+	local card = Instance.new("Frame")
+	card.Size = UDim2.new(1, 0, 0, height or 56)
+	card.BackgroundColor3 = Theme.Card
+	card.BorderSizePixel = 0
+	card.LayoutOrder = order or 1
+	card.Parent = parent
+	makeCorner(card, 8)
+	makeStroke(card, Theme.Border, 1)
+	return card
+end
+
+local function createSectionTitle(parent, text, order)
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(1, 0, 0, 22)
+	lbl.BackgroundTransparency = 1
+	lbl.Text = text
+	lbl.TextColor3 = Theme.Text
+	lbl.Font = Enum.Font.GothamBold
+	lbl.TextSize = 14
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.LayoutOrder = order or 1
+	lbl.Parent = parent
+	return lbl
+end
+
+local function createSliderCard(parent, titleText, descText, minVal, maxVal, defaultVal, order, onChange)
+	local card = createCard(parent, 58, order)
+
+	local t = Instance.new("TextLabel")
+	t.Size = UDim2.new(0.62, 0, 0, 20)
+	t.Position = UDim2.new(0, 14, 0, 8)
+	t.BackgroundTransparency = 1
+	t.Text = titleText
+	t.TextColor3 = Theme.Text
+	t.Font = Enum.Font.GothamSemibold
+	t.TextSize = 13
+	t.TextXAlignment = Enum.TextXAlignment.Left
+	t.Parent = card
+
+	local d = Instance.new("TextLabel")
+	d.Size = UDim2.new(0.62, 0, 0, 16)
+	d.Position = UDim2.new(0, 14, 0, 30)
+	d.BackgroundTransparency = 1
+	d.Text = descText
+	d.TextColor3 = Theme.SubText
+	d.Font = Enum.Font.Gotham
+	d.TextSize = 11
+	d.TextXAlignment = Enum.TextXAlignment.Left
+	d.Parent = card
+
+	local valLabel = Instance.new("TextLabel")
+	valLabel.Size = UDim2.new(0, 48, 0, 20)
+	valLabel.Position = UDim2.new(1, -180, 0.5, -10)
+	valLabel.BackgroundTransparency = 1
+	valLabel.Text = string.format("%.2f", defaultVal)
+	valLabel.TextColor3 = Theme.Accent
+	valLabel.Font = Enum.Font.GothamBold
+	valLabel.TextSize = 12
+	valLabel.TextXAlignment = Enum.TextXAlignment.Right
+	valLabel.Parent = card
+
+	local bar = Instance.new("TextButton")
+	bar.Size = UDim2.new(0, 110, 0, 6)
+	bar.Position = UDim2.new(1, -124, 0.5, -3)
+	bar.BackgroundColor3 = Theme.Border
+	bar.Text = ""
+	bar.AutoButtonColor = false
+	bar.Parent = card
+	makeCorner(bar, 4)
+
+	local fill = Instance.new("Frame")
+	local ratio = math.clamp((defaultVal - minVal) / (maxVal - minVal), 0, 1)
+	fill.Size = UDim2.new(ratio, 0, 1, 0)
+	fill.BackgroundColor3 = Theme.Accent
+	fill.BorderSizePixel = 0
+	fill.Parent = bar
+	makeCorner(fill, 4)
+
+	local dragging = false
+	local function update(input)
+		local rel = math.clamp((input.Position.X - bar.AbsolutePosition.X) / bar.AbsoluteSize.X, 0, 1)
+		fill.Size = UDim2.new(rel, 0, 1, 0)
+		local val = minVal + (maxVal - minVal) * rel
+		valLabel.Text = string.format("%.2f", val)
+		if onChange then onChange(val) end
+	end
+
+	bar.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			update(input)
+		end
+	end)
+	UserInputService.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = false
+		end
+	end)
+	UserInputService.InputChanged:Connect(function(input)
+		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+			update(input)
+		end
+	end)
+end
+
+local function selectTab(name)
+	for tabName, page in pairs(Tabs) do
+		page.Visible = (tabName == name)
+	end
+	for tabName, btn in pairs(TabButtons) do
+		local isSel = (tabName == name)
+		btn.BackgroundColor3 = isSel and Theme.CardHover or Theme.Sidebar
+		btn.BackgroundTransparency = isSel and 0 or 1
+		btn.TextColor3 = isSel and Theme.Text or Theme.SubText
+		local bar = btn:FindFirstChild("Indicator")
+		if bar then bar.Visible = isSel end
+	end
+end
+
+local tabNames = {
+	"Thông Tin",
+	"Macro Combo",
+	"Tự Ngắm",
+	"Khóa Mục Tiêu",
+	"Thanh Hồi Chiêu",
+	"Tạo Combo Riêng",
+	"Di Chuyển",
+	"Định Vị (ESP)",
+	"Cài Đặt",
+}
+
+for i, name in ipairs(tabNames) do
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(1, 0, 0, 34)
+	btn.BackgroundColor3 = Theme.CardHover
+	btn.BackgroundTransparency = 1
+	btn.Text = "   " .. name
+	btn.TextColor3 = Theme.SubText
+	btn.Font = Enum.Font.GothamMedium
+	btn.TextSize = 13
+	btn.TextXAlignment = Enum.TextXAlignment.Left
+	btn.LayoutOrder = i
+	btn.Parent = Sidebar
+	makeCorner(btn, 6)
+
+	local indicator = Instance.new("Frame")
+	indicator.Name = "Indicator"
+	indicator.Size = UDim2.new(0, 3, 0, 18)
+	indicator.Position = UDim2.new(0, 2, 0.5, -9)
+	indicator.BackgroundColor3 = Theme.Accent
+	indicator.BorderSizePixel = 0
+	indicator.Visible = false
+	indicator.Parent = btn
+	makeCorner(indicator, 2)
+
+	TabButtons[name] = btn
+	createTabPage(name)
+	btn.MouseButton1Click:Connect(function()
+		selectTab(name)
+	end)
+end
+
+-- Tab Thông Tin
+do
+	local page = Tabs["Thông Tin"]
+	local card = createCard(page, 96, 1)
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(1, -28, 1, -20)
+	lbl.Position = UDim2.new(0, 14, 0, 10)
+	lbl.BackgroundTransparency = 1
+	lbl.RichText = true
+	lbl.Text = "<b>GEMINI HUB</b> — Bản hoàn chỉnh (UI + Skill Block Builder + Combo Runner).\n\n<font color='#969CAC'>Mặc định: 1=Melee, 2=Fruit, 3=Sword, 4=Gun. Có thể đổi slot ở tab Cài Đặt và chạy bằng nút XẢ COMBO hoặc phím Keybind.</font>"
+	lbl.TextColor3 = Theme.Text
+	lbl.Font = Enum.Font.Gotham
+	lbl.TextSize = 13
+	lbl.TextWrapped = true
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.TextYAlignment = Enum.TextYAlignment.Top
+	lbl.Parent = card
+end
+
+-- Tab Macro Combo
+do
+	local page = Tabs["Macro Combo"]
+
+	local statusCard = createCard(page, 62, 1)
+	statusLabel = Instance.new("TextLabel")
+	statusLabel.Size = UDim2.new(1, -28, 1, -14)
+	statusLabel.Position = UDim2.new(0, 14, 0, 7)
+	statusLabel.BackgroundTransparency = 1
+	statusLabel.RichText = true
+	statusLabel.TextColor3 = Theme.Text
+	statusLabel.Font = Enum.Font.Gotham
+	statusLabel.TextSize = 12
+	statusLabel.TextXAlignment = Enum.TextXAlignment.Left
+	statusLabel.Parent = statusCard
+	setStatus("TRẠNG THÁI: SẴN SÀNG | MACRO (" .. ComboState.Keybind.Name .. ")", "Đang chờ kích hoạt chuỗi combo...")
+
+	local targetCard = createCard(page, 54, 2)
+	targetLabel = Instance.new("TextLabel")
+	targetLabel.Size = UDim2.new(1, -28, 1, -12)
+	targetLabel.Position = UDim2.new(0, 14, 0, 6)
+	targetLabel.BackgroundTransparency = 1
+	targetLabel.RichText = true
+	targetLabel.Text = "<b>Mục Tiêu: [Chưa khóa]</b>\n<font color='#969CAC'>Khoảng cách: -- studs</font>"
+	targetLabel.TextColor3 = Theme.Text
+	targetLabel.Font = Enum.Font.Gotham
+	targetLabel.TextSize = 12
+	targetLabel.TextXAlignment = Enum.TextXAlignment.Left
+	targetLabel.Parent = targetCard
+
+	createSectionTitle(page, "Macro Keybind", 3)
+	local keyCard = createCard(page, 52, 4)
+	local kl = Instance.new("TextLabel")
+	kl.Size = UDim2.new(0.65, 0, 1, 0)
+	kl.Position = UDim2.new(0, 14, 0, 0)
+	kl.BackgroundTransparency = 1
+	kl.RichText = true
+	kl.Text = "<b>Phím Kích Hoạt Combo</b>\n<font color='#969CAC'>Bấm badge để đổi phím, bấm lần 2 khi chạy để hủy</font>"
+	kl.TextColor3 = Theme.Text
+	kl.Font = Enum.Font.Gotham
+	kl.TextSize = 12
+	kl.TextXAlignment = Enum.TextXAlignment.Left
+	kl.Parent = keyCard
+
+	keyBadge = Instance.new("TextButton")
+	keyBadge.Size = UDim2.new(0, 96, 0, 28)
+	keyBadge.Position = UDim2.new(1, -110, 0.5, -14)
+	keyBadge.BackgroundColor3 = Theme.CardHover
+	keyBadge.Text = ComboState.Keybind.Name
+	keyBadge.TextColor3 = Theme.Text
+	keyBadge.Font = Enum.Font.GothamSemibold
+	keyBadge.TextSize = 12
+	keyBadge.Parent = keyCard
+	makeCorner(keyBadge, 6)
+	makeStroke(keyBadge, Theme.Border, 1)
+	keyBadge.MouseButton1Click:Connect(function()
+		ComboState.ListeningKey = true
+		keyBadge.Text = "..."
+	end)
+
+	createSectionTitle(page, "Combo", 5)
+	local strCard = createCard(page, 58, 6)
+	local sl = Instance.new("TextLabel")
+	sl.Size = UDim2.new(0.42, 0, 1, 0)
+	sl.Position = UDim2.new(0, 14, 0, 0)
+	sl.BackgroundTransparency = 1
+	sl.RichText = true
+	sl.Text = "<b>Chuỗi Chiêu Hiện Tại</b>\n<font color='#969CAC'>Đồng bộ từ Tạo Combo Riêng</font>"
+	sl.TextColor3 = Theme.Text
+	sl.Font = Enum.Font.Gotham
+	sl.TextSize = 12
+	sl.TextXAlignment = Enum.TextXAlignment.Left
+	sl.Parent = strCard
+
+	comboBoxInput = Instance.new("TextBox")
+	comboBoxInput.Size = UDim2.new(0.53, -18, 0, 30)
+	comboBoxInput.Position = UDim2.new(0.45, 4, 0.5, -15)
+	comboBoxInput.BackgroundColor3 = Theme.Bg
+	comboBoxInput.Text = formatComboString()
+	comboBoxInput.TextColor3 = Theme.Text
+	comboBoxInput.Font = Enum.Font.Gotham
+	comboBoxInput.TextSize = 11
+	comboBoxInput.ClearTextOnFocus = false
+	comboBoxInput.Parent = strCard
+	makeCorner(comboBoxInput, 6)
+	makeStroke(comboBoxInput, Theme.Border, 1)
+
+	createSliderCard(page, "Độ Trễ Giữa Chiêu (s)", "Cộng thêm sau mỗi khối kỹ năng", 0.01, 0.60, ComboState.SkillDelay, 7, function(v)
+		ComboState.SkillDelay = v
+	end)
+
+	createSliderCard(page, "Độ Trễ Đổi Vũ Khí (s)", "Chờ sau khi đổi slot hotbar", 0.01, 0.50, ComboState.SwitchDelay, 8, function(v)
+		ComboState.Swit
